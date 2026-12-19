@@ -1638,6 +1638,33 @@ php_mysqlnd_rowp_read_binary_protocol(MYSQLND_ROW_BUFFER * row_buffer, zval * fi
 /* }}} */
 
 
+/* Parses an integer the server sent in the text protocol: an optional minus sign
+ * followed by at most 18 digits, so that it fits into an int64_t. Anything else is
+ * left to the libc functions. */
+static zend_always_inline bool php_mysqlnd_parse_text_int(const zend_uchar *p, size_t len, int64_t *value)
+{
+	bool neg = false;
+	uint64_t v = 0;
+
+	if (len && *p == '-') {
+		neg = true;
+		p++;
+		len--;
+	}
+	if (UNEXPECTED(len == 0 || len > 18)) {
+		return false;
+	}
+	do {
+		const unsigned int digit = (unsigned int) *p++ - '0';
+		if (UNEXPECTED(digit > 9)) {
+			return false;
+		}
+		v = v * 10 + digit;
+	} while (--len);
+	*value = neg ? -(int64_t) v : (int64_t) v;
+	return true;
+}
+
 /* {{{ php_mysqlnd_rowp_read_text_protocol */
 enum_func_status
 php_mysqlnd_rowp_read_text_protocol(MYSQLND_ROW_BUFFER * row_buffer, zval * fields,
@@ -1734,7 +1761,15 @@ php_mysqlnd_rowp_read_text_protocol(MYSQLND_ROW_BUFFER * row_buffer, zval * fiel
 				zend_uchar save = *(p + len);
 				/* We have to make it ASCIIZ temporarily */
 				*(p + len) = '\0';
-				if (perm_bind.pack_len < SIZEOF_ZEND_LONG) {
+				int64_t parsed;
+				if (EXPECTED(php_mysqlnd_parse_text_int(p, len, &parsed))
+						&& (parsed >= 0 || !(fields_metadata[i].flags & UNSIGNED_FLAG))
+#if SIZEOF_ZEND_LONG==4
+						&& parsed >= ZEND_LONG_MIN && parsed <= ZEND_LONG_MAX
+#endif
+				) {
+					ZVAL_LONG(current_field, (zend_long) parsed);
+				} else if (perm_bind.pack_len < SIZEOF_ZEND_LONG) {
 					/* direct conversion */
 					int64_t v =
 #ifndef PHP_WIN32
