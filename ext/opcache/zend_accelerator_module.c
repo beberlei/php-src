@@ -482,6 +482,9 @@ static ZEND_NAMED_FUNCTION(accel_is_readable)
 
 static ZEND_MINIT_FUNCTION(zend_accelerator)
 {
+	zend_class_entry *jit_attribute_ce = register_class_Opcache_Jit();
+	zend_mark_internal_attribute(jit_attribute_ce);
+
 	start_accel_extension();
 
 	return SUCCESS;
@@ -995,6 +998,11 @@ ZEND_FUNCTION(opcache_jit_blacklist)
 		zend_jit_blacklist_function((zend_op_array *)&func->op_array);
 	}
 #endif
+}
+
+ZEND_METHOD(Opcache_Jit, __construct)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
 }
 
 ZEND_FUNCTION(opcache_compile_file)

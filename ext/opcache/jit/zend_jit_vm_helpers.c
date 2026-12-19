@@ -380,6 +380,24 @@ ZEND_OPCODE_HANDLER_RET ZEND_OPCODE_HANDLER_CCONV zend_jit_func_counter_helper(Z
 	}
 }
 
+/* Function entry of an #[Opcache\Jit] function: hot on the first call */
+ZEND_OPCODE_HANDLER_RET ZEND_OPCODE_HANDLER_CCONV zend_jit_eager_counter_helper(ZEND_OPCODE_HANDLER_ARGS)
+{
+	zend_jit_op_array_hot_extension *jit_extension =
+		(zend_jit_op_array_hot_extension*)ZEND_FUNC_INFO(&EX(func)->op_array);
+
+	*(jit_extension->counter) -= ZEND_JIT_COUNTER_INIT;
+
+	if (UNEXPECTED(*(jit_extension->counter) <= 0)) {
+		*(jit_extension->counter) = ZEND_JIT_COUNTER_INIT;
+		zend_jit_hot_func(execute_data, opline);
+		ZEND_OPCODE_RETURN();
+	} else {
+		zend_vm_opcode_handler_t handler = jit_extension->orig_handlers[opline - EX(func)->op_array.opcodes];
+		ZEND_OPCODE_TAIL_CALL(handler);
+	}
+}
+
 ZEND_OPCODE_HANDLER_RET ZEND_OPCODE_HANDLER_CCONV zend_jit_loop_counter_helper(ZEND_OPCODE_HANDLER_ARGS)
 {
 	zend_jit_op_array_hot_extension *jit_extension =
@@ -526,6 +544,18 @@ ZEND_OPCODE_HANDLER_RET ZEND_OPCODE_HANDLER_CCONV zend_jit_loop_trace_helper(ZEN
 	uint32_t cost = ((ZEND_JIT_COUNTER_INIT + JIT_G(hot_loop) - 1) / JIT_G(hot_loop));
 
 	*(ZEND_OP_TRACE_INFO(opline, offset)->counter) -= cost;
+
+	ZEND_OPCODE_TAIL_CALL(zend_jit_trace_counter_helper);
+}
+
+/* Function entry or loop header of an #[Opcache\Jit] function: hot on the first hit */
+ZEND_OPCODE_HANDLER_RET ZEND_OPCODE_HANDLER_CCONV zend_jit_eager_trace_helper(ZEND_OPCODE_HANDLER_ARGS)
+{
+	zend_jit_op_array_trace_extension *jit_extension =
+		(zend_jit_op_array_trace_extension*)ZEND_FUNC_INFO(&EX(func)->op_array);
+	size_t offset = jit_extension->offset;
+
+	*(ZEND_OP_TRACE_INFO(opline, offset)->counter) -= ZEND_JIT_COUNTER_INIT;
 
 	ZEND_OPCODE_TAIL_CALL(zend_jit_trace_counter_helper);
 }

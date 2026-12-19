@@ -8960,7 +8960,9 @@ int ZEND_FASTCALL zend_jit_trace_exit(uint32_t exit_num, zend_jit_registers_buf 
 			SHM_UNPROTECT();
 			zend_jit_unprotect();
 
-			if (ZEND_OP_TRACE_INFO(t->opline, jit_extension->offset)->trace_flags & ZEND_JIT_TRACE_START_LOOP) {
+			if (ZEND_OP_TRACE_INFO(t->opline, jit_extension->offset)->trace_flags & ZEND_JIT_TRACE_EAGER) {
+				((zend_op*)(t->opline))->handler = zend_jit_eager_trace_counter_handler;
+			} else if (ZEND_OP_TRACE_INFO(t->opline, jit_extension->offset)->trace_flags & ZEND_JIT_TRACE_START_LOOP) {
 				((zend_op*)(t->opline))->handler = zend_jit_loop_trace_counter_handler;
 			} else if (ZEND_OP_TRACE_INFO(t->opline, jit_extension->offset)->trace_flags & ZEND_JIT_TRACE_START_ENTER) {
 				((zend_op*)(t->opline))->handler = zend_jit_func_trace_counter_handler;
@@ -8968,7 +8970,7 @@ int ZEND_FASTCALL zend_jit_trace_exit(uint32_t exit_num, zend_jit_registers_buf 
 				((zend_op*)(t->opline))->handler = zend_jit_ret_trace_counter_handler;
 			}
 			ZEND_OP_TRACE_INFO(t->opline, jit_extension->offset)->trace_flags &=
-				ZEND_JIT_TRACE_START_LOOP|ZEND_JIT_TRACE_START_ENTER|ZEND_JIT_TRACE_START_RETURN;
+				ZEND_JIT_TRACE_START_LOOP|ZEND_JIT_TRACE_START_ENTER|ZEND_JIT_TRACE_START_RETURN|ZEND_JIT_TRACE_EAGER;
 
 			zend_jit_protect();
 			SHM_PROTECT();
@@ -9015,12 +9017,19 @@ static int zend_jit_restart_hot_trace_counters(zend_op_array *op_array)
 
 	jit_extension = (zend_jit_op_array_trace_extension*)ZEND_FUNC_INFO(op_array);
 	for (i = 0; i < op_array->last; i++) {
+		uint8_t start;
+
 		jit_extension->trace_info[i].trace_flags &=
-			ZEND_JIT_TRACE_START_LOOP | ZEND_JIT_TRACE_START_ENTER | ZEND_JIT_TRACE_UNSUPPORTED;
-		if (jit_extension->trace_info[i].trace_flags == ZEND_JIT_TRACE_START_LOOP) {
-			op_array->opcodes[i].handler = zend_jit_loop_trace_counter_handler;
-		} else if (jit_extension->trace_info[i].trace_flags == ZEND_JIT_TRACE_START_ENTER) {
-			op_array->opcodes[i].handler = zend_jit_func_trace_counter_handler;
+			ZEND_JIT_TRACE_START_LOOP | ZEND_JIT_TRACE_START_ENTER | ZEND_JIT_TRACE_UNSUPPORTED | ZEND_JIT_TRACE_EAGER;
+		start = jit_extension->trace_info[i].trace_flags & ~ZEND_JIT_TRACE_EAGER;
+		if (start == ZEND_JIT_TRACE_START_LOOP || start == ZEND_JIT_TRACE_START_ENTER) {
+			if (jit_extension->trace_info[i].trace_flags & ZEND_JIT_TRACE_EAGER) {
+				op_array->opcodes[i].handler = zend_jit_eager_trace_counter_handler;
+			} else if (start == ZEND_JIT_TRACE_START_LOOP) {
+				op_array->opcodes[i].handler = zend_jit_loop_trace_counter_handler;
+			} else {
+				op_array->opcodes[i].handler = zend_jit_func_trace_counter_handler;
+			}
 		} else {
 			op_array->opcodes[i].handler = jit_extension->trace_info[i].orig_handler;
 		}
@@ -9033,6 +9042,7 @@ static int zend_jit_setup_hot_trace_counters(zend_op_array *op_array)
 	zend_op *opline;
 	zend_jit_op_array_trace_extension *jit_extension;
 	uint32_t i;
+	bool eager = zend_jit_is_eager(op_array);
 
 	ZEND_ASSERT(sizeof(zend_op_trace_info) == sizeof(zend_op));
 
@@ -9053,10 +9063,10 @@ static int zend_jit_setup_hot_trace_counters(zend_op_array *op_array)
 	}
 	ZEND_SET_FUNC_INFO(op_array, (void*)jit_extension);
 
-	if (JIT_G(hot_loop)) {
+	if (JIT_G(hot_loop) || eager) {
 		zend_cfg cfg;
 
-		ZEND_ASSERT(zend_jit_loop_trace_counter_handler != NULL);
+		ZEND_ASSERT(eager ? zend_jit_eager_trace_counter_handler != NULL : zend_jit_loop_trace_counter_handler != NULL);
 
 		if (zend_jit_build_cfg(op_array, &cfg) != SUCCESS) {
 			return FAILURE;
@@ -9068,22 +9078,22 @@ static int zend_jit_setup_hot_trace_counters(zend_op_array *op_array)
 					/* loop header */
 					opline = op_array->opcodes + cfg.blocks[i].start;
 					if (!(ZEND_OP_TRACE_INFO(opline, jit_extension->offset)->trace_flags & ZEND_JIT_TRACE_UNSUPPORTED)) {
-						opline->handler = zend_jit_loop_trace_counter_handler;
+						opline->handler = eager ? zend_jit_eager_trace_counter_handler : zend_jit_loop_trace_counter_handler;
 						if (!ZEND_OP_TRACE_INFO(opline, jit_extension->offset)->counter) {
 							ZEND_OP_TRACE_INFO(opline, jit_extension->offset)->counter =
 								&zend_jit_hot_counters[ZEND_JIT_COUNTER_NUM];
 							ZEND_JIT_COUNTER_NUM = (ZEND_JIT_COUNTER_NUM + 1) % ZEND_HOT_COUNTERS_COUNT;
 						}
 						ZEND_OP_TRACE_INFO(opline, jit_extension->offset)->trace_flags |=
-							ZEND_JIT_TRACE_START_LOOP;
+							ZEND_JIT_TRACE_START_LOOP | (eager ? ZEND_JIT_TRACE_EAGER : 0);
 					}
 				}
 			}
 		}
 	}
 
-	if (JIT_G(hot_func)) {
-		ZEND_ASSERT(zend_jit_func_trace_counter_handler != NULL);
+	if (JIT_G(hot_func) || eager) {
+		ZEND_ASSERT(eager ? zend_jit_eager_trace_counter_handler != NULL : zend_jit_func_trace_counter_handler != NULL);
 		opline = op_array->opcodes;
 		if (!(op_array->fn_flags & ZEND_ACC_HAS_TYPE_HINTS)) {
 			while (opline->opcode == ZEND_RECV || opline->opcode == ZEND_RECV_INIT) {
@@ -9093,12 +9103,12 @@ static int zend_jit_setup_hot_trace_counters(zend_op_array *op_array)
 
 		if (!ZEND_OP_TRACE_INFO(opline, jit_extension->offset)->trace_flags) {
 			/* function entry */
-			opline->handler = zend_jit_func_trace_counter_handler;
+			opline->handler = eager ? zend_jit_eager_trace_counter_handler : zend_jit_func_trace_counter_handler;
 			ZEND_OP_TRACE_INFO(opline, jit_extension->offset)->counter =
 				&zend_jit_hot_counters[ZEND_JIT_COUNTER_NUM];
 			ZEND_JIT_COUNTER_NUM = (ZEND_JIT_COUNTER_NUM + 1) % ZEND_HOT_COUNTERS_COUNT;
 			ZEND_OP_TRACE_INFO(opline, jit_extension->offset)->trace_flags |=
-				ZEND_JIT_TRACE_START_ENTER;
+				ZEND_JIT_TRACE_START_ENTER | (eager ? ZEND_JIT_TRACE_EAGER : 0);
 		}
 	}
 

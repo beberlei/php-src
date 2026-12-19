@@ -238,6 +238,7 @@ ZEND_OPCODE_HANDLER_RET ZEND_OPCODE_HANDLER_CCONV zend_jit_profile_helper(ZEND_O
 
 ZEND_OPCODE_HANDLER_RET ZEND_OPCODE_HANDLER_CCONV zend_jit_func_counter_helper(ZEND_OPCODE_HANDLER_ARGS);
 ZEND_OPCODE_HANDLER_RET ZEND_OPCODE_HANDLER_CCONV zend_jit_loop_counter_helper(ZEND_OPCODE_HANDLER_ARGS);
+ZEND_OPCODE_HANDLER_RET ZEND_OPCODE_HANDLER_CCONV zend_jit_eager_counter_helper(ZEND_OPCODE_HANDLER_ARGS);
 #endif
 
 ZEND_OPCODE_HANDLER_RET ZEND_FASTCALL zend_jit_copy_extra_args_helper(ZEND_OPCODE_HANDLER_ARGS);
@@ -320,6 +321,7 @@ typedef enum _zend_jit_trace_stop {
 #define ZEND_JIT_TRACE_JITED        (1<<4)
 #define ZEND_JIT_TRACE_BLACKLISTED  (1<<5)
 #define ZEND_JIT_TRACE_UNSUPPORTED  (1<<6)
+#define ZEND_JIT_TRACE_EAGER        (1<<7) /* #[Opcache\Jit]: hot on the first hit */
 
 #define ZEND_JIT_TRACE_SUPPORTED    0
 
@@ -678,6 +680,7 @@ struct _zend_jit_trace_stack_frame {
 ZEND_OPCODE_HANDLER_RET ZEND_OPCODE_HANDLER_CCONV zend_jit_func_trace_helper(ZEND_OPCODE_HANDLER_ARGS);
 ZEND_OPCODE_HANDLER_RET ZEND_OPCODE_HANDLER_CCONV zend_jit_ret_trace_helper(ZEND_OPCODE_HANDLER_ARGS);
 ZEND_OPCODE_HANDLER_RET ZEND_OPCODE_HANDLER_CCONV zend_jit_loop_trace_helper(ZEND_OPCODE_HANDLER_ARGS);
+ZEND_OPCODE_HANDLER_RET ZEND_OPCODE_HANDLER_CCONV zend_jit_eager_trace_helper(ZEND_OPCODE_HANDLER_ARGS);
 #endif
 
 int ZEND_FASTCALL zend_jit_trace_hot_root(zend_execute_data *execute_data, const zend_op *opline);
