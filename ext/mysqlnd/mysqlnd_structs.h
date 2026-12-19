@@ -1162,6 +1162,9 @@ struct st_mysqlnd_result_metadata
 
 	unsigned int					current_field;
 	unsigned int					field_count;
+	/* All column names are distinct and non-numeric, so fetching associative
+	 * rows can append the keys without looking them up first. */
+	bool							unique_string_names;
 };
 
 
