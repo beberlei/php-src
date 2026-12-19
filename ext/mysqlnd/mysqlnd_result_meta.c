@@ -38,6 +38,26 @@ php_mysqlnd_free_field_metadata(MYSQLND_FIELD *meta)
 }
 /* }}} */
 
+/* {{{ mysqlnd_res_meta_has_unique_string_names */
+static bool
+mysqlnd_res_meta_has_unique_string_names(const MYSQLND_RES_METADATA * const meta)
+{
+	HashTable names;
+	bool unique = true;
+
+	zend_hash_init(&names, meta->field_count, NULL, NULL, 0);
+	for (unsigned int i = 0; i < meta->field_count; i++) {
+		if (meta->fields[i].is_numeric || !zend_hash_add_empty_element(&names, meta->fields[i].sname)) {
+			unique = false;
+			break;
+		}
+	}
+	zend_hash_destroy(&names);
+	return unique;
+}
+/* }}} */
+
+
 /* {{{ mysqlnd_res_meta::read_metadata */
 static enum_func_status
 MYSQLND_METHOD(mysqlnd_res_meta, read_metadata)(MYSQLND_RES_METADATA * const meta, MYSQLND_CONN_DATA * conn, MYSQLND_RES * result)
@@ -81,6 +101,8 @@ MYSQLND_METHOD(mysqlnd_res_meta, read_metadata)(MYSQLND_RES_METADATA * const met
 		}
 	}
 	PACKET_FREE(&field_packet);
+
+	meta->unique_string_names = mysqlnd_res_meta_has_unique_string_names(meta);
 
 	DBG_RETURN(PASS);
 }
@@ -190,6 +212,7 @@ MYSQLND_METHOD(mysqlnd_res_meta, clone_metadata)(MYSQLND_RES * result, const MYS
 	}
 	new_meta->current_field = 0;
 	new_meta->field_count = meta->field_count;
+	new_meta->unique_string_names = meta->unique_string_names;
 
 	new_meta->fields = new_fields;
 

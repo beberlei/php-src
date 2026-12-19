@@ -975,6 +975,33 @@ MYSQLND_METHOD(mysqlnd_res, fetch_into)(MYSQLND_RES * result, const unsigned int
 	}
 
 	const MYSQLND_RES_METADATA * const meta = result->meta;
+	if (meta->unique_string_names && (flags & MYSQLND_FETCH_ASSOC)) {
+		/* No key can collide with another one, so they can be appended without lookups. */
+		const unsigned int field_count = meta->field_count;
+		const MYSQLND_FIELD *field = meta->fields;
+		HashTable *row_ht;
+		if (flags & MYSQLND_FETCH_NUM) {
+			array_init_size(return_value, field_count * 2);
+			row_ht = Z_ARRVAL_P(return_value);
+			zend_hash_real_init_mixed(row_ht);
+			for (unsigned i = 0; i < field_count; i++, field++) {
+				zval *data = &row_data[i];
+				Z_TRY_ADDREF_P(data);
+				zend_hash_index_add_new(row_ht, i, data);
+				_zend_hash_append(row_ht, field->sname, data);
+			}
+		} else {
+			/* The row array takes over the references held by row_data. */
+			array_init_size(return_value, field_count);
+			row_ht = Z_ARRVAL_P(return_value);
+			zend_hash_real_init_mixed(row_ht);
+			for (unsigned i = 0; i < field_count; i++, field++) {
+				_zend_hash_append(row_ht, field->sname, &row_data[i]);
+			}
+		}
+		DBG_VOID_RETURN;
+	}
+
 	unsigned int array_size = meta->field_count;
 	if ((flags & (MYSQLND_FETCH_NUM|MYSQLND_FETCH_ASSOC)) == (MYSQLND_FETCH_NUM|MYSQLND_FETCH_ASSOC)) {
 		array_size *= 2;
