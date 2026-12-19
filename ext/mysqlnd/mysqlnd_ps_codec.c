@@ -91,6 +91,42 @@ static inline bool ps_fetch_is_length_too_short(const zend_uchar ** row, const z
 }
 
 
+/* Appends v in decimal, left-padded with zeros to at least min_digits digits.
+ * Produces the same output as printf("%0*u", min_digits, v). */
+static zend_always_inline char *ps_append_padded_uint(char *p, uint32_t v, unsigned int min_digits)
+{
+	char digits[10];
+	unsigned int n = 0;
+
+	do {
+		digits[n++] = (char) ('0' + v % 10);
+		v /= 10;
+	} while (v);
+	for (; min_digits > n; min_digits--) {
+		*p++ = '0';
+	}
+	while (n) {
+		*p++ = digits[--n];
+	}
+	return p;
+}
+
+/* Appends the fractional seconds part (".ffffff" truncated to the column's precision),
+ * if the column has one. Returns NULL if the value is out of range. */
+static zend_always_inline char *ps_append_second_part(char *p, const MYSQLND_FIELD * const field, zend_ulong second_part)
+{
+	static const uint32_t divisors[] = {1000000, 100000, 10000, 1000, 100, 10, 1};
+
+	if (field->decimals > 0 && field->decimals < 7) {
+		if (UNEXPECTED(second_part >= 1000000)) {
+			return NULL;
+		}
+		*p++ = '.';
+		p = ps_append_padded_uint(p, (uint32_t) second_part / divisors[field->decimals], field->decimals);
+	}
+	return p;
+}
+
 /* {{{ ps_fetch_from_1_to_8_bytes */
 void
 ps_fetch_from_1_to_8_bytes(zval * zv, const MYSQLND_FIELD * const field, const unsigned int pack_len,
@@ -301,13 +337,25 @@ ps_fetch_time(zval * zv, const MYSQLND_FIELD * const field, const unsigned int p
 		t.time_type = MYSQLND_TIMESTAMP_TIME;
 	}
 
-	if (field->decimals > 0 && field->decimals < 7) {
+	/* "-HHHHHHHHHH:MM:SS.ffffff", with up to 10 digits per component for malformed values */
+	char buf[64];
+	char *p_end = buf;
+	if (t.neg) {
+		*p_end++ = '-';
+	}
+	p_end = ps_append_padded_uint(p_end, t.hour, 2);
+	*p_end++ = ':';
+	p_end = ps_append_padded_uint(p_end, t.minute, 2);
+	*p_end++ = ':';
+	p_end = ps_append_padded_uint(p_end, t.second, 2);
+	p_end = ps_append_second_part(p_end, field, t.second_part);
+	if (EXPECTED(p_end)) {
+		ZVAL_STRINGL(zv, buf, p_end - buf);
+	} else {
+		/* Out of range fractional part of a malformed packet: keep the historical formatting. */
 		ZVAL_STR(zv, zend_strpprintf(0, "%s%02u:%02u:%02u.%0*u",
 			(t.neg ? "-" : ""), t.hour, t.minute, t.second, field->decimals,
 			(uint32_t) (t.second_part / pow(10, 6 - field->decimals))));
-	} else {
-		 ZVAL_STR(zv, zend_strpprintf(0, "%s%02u:%02u:%02u",
-			(t.neg ? "-" : ""), t.hour, t.minute, t.second));
 	}
 	DBG_VOID_RETURN;
 }
@@ -349,7 +397,13 @@ ps_fetch_date(zval * zv, const MYSQLND_FIELD * const field, const unsigned int p
 		t.time_type = MYSQLND_TIMESTAMP_DATE;
 	}
 
-	ZVAL_STR(zv, zend_strpprintf(0, "%04u-%02u-%02u", t.year, t.month, t.day));
+	char buf[40];
+	char *p_end = ps_append_padded_uint(buf, t.year, 4);
+	*p_end++ = '-';
+	p_end = ps_append_padded_uint(p_end, t.month, 2);
+	*p_end++ = '-';
+	p_end = ps_append_padded_uint(p_end, t.day, 2);
+	ZVAL_STRINGL(zv, buf, p_end - buf);
 	DBG_VOID_RETURN;
 }
 /* }}} */
@@ -397,13 +451,27 @@ ps_fetch_datetime(zval * zv, const MYSQLND_FIELD * const field, const unsigned i
 		t.time_type = MYSQLND_TIMESTAMP_DATETIME;
 	}
 
-	if (field->decimals > 0 && field->decimals < 7) {
+	/* "YYYY-MM-DD HH:MM:SS.ffffff", with room for malformed values */
+	char buf[80];
+	char *p_end = ps_append_padded_uint(buf, t.year, 4);
+	*p_end++ = '-';
+	p_end = ps_append_padded_uint(p_end, t.month, 2);
+	*p_end++ = '-';
+	p_end = ps_append_padded_uint(p_end, t.day, 2);
+	*p_end++ = ' ';
+	p_end = ps_append_padded_uint(p_end, t.hour, 2);
+	*p_end++ = ':';
+	p_end = ps_append_padded_uint(p_end, t.minute, 2);
+	*p_end++ = ':';
+	p_end = ps_append_padded_uint(p_end, t.second, 2);
+	p_end = ps_append_second_part(p_end, field, t.second_part);
+	if (EXPECTED(p_end)) {
+		ZVAL_STRINGL(zv, buf, p_end - buf);
+	} else {
+		/* Out of range fractional part of a malformed packet: keep the historical formatting. */
 		ZVAL_STR(zv, zend_strpprintf(0, "%04u-%02u-%02u %02u:%02u:%02u.%0*u",
 			t.year, t.month, t.day, t.hour, t.minute, t.second, field->decimals,
 			(uint32_t) (t.second_part / pow(10, 6 - field->decimals))));
-	} else {
-		ZVAL_STR(zv,  zend_strpprintf(0, "%04u-%02u-%02u %02u:%02u:%02u",
-			t.year, t.month, t.day, t.hour, t.minute, t.second));
 	}
 	DBG_VOID_RETURN;
 }
