@@ -1659,8 +1659,13 @@ php_mysqlnd_rowp_read_text_protocol(MYSQLND_ROW_BUFFER * row_buffer, zval * fiel
 	end_field = (start_field = fields) + field_count;
 
 	for (i = 0, current_field = start_field; current_field < end_field; current_field++, i++) {
-		/* php_mysqlnd_net_field_length() call should be after *this_field_len_pos = p; */
-		zend_ulong len = php_mysqlnd_net_field_length((const zend_uchar **) &p, packet_end - p);
+		zend_ulong len;
+		/* Inlined fast path of php_mysqlnd_net_field_length() for fields shorter than 251 bytes */
+		if (EXPECTED(p < packet_end && *p < 251)) {
+			len = *p++;
+		} else {
+			len = php_mysqlnd_net_field_length((const zend_uchar **) &p, packet_end - p);
+		}
 
 		/* NULL or NOT NULL, this is the question! */
 		if (len == MYSQLND_NULL_LENGTH) {
