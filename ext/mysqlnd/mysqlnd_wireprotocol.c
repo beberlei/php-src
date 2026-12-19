@@ -1649,6 +1649,8 @@ php_mysqlnd_rowp_read_text_protocol(MYSQLND_ROW_BUFFER * row_buffer, zval * fiel
 	zend_uchar * p = row_buffer->ptr;
 	const size_t data_size = row_buffer->size;
 	const zend_uchar * const packet_end = (zend_uchar*) p + data_size;
+	const bool collect_statistics = MYSQLND_G(collect_statistics);
+	size_t pure_data_bytes = 0;
 
 	DBG_ENTER("php_mysqlnd_rowp_read_text_protocol");
 
@@ -1670,11 +1672,14 @@ php_mysqlnd_rowp_read_text_protocol(MYSQLND_ROW_BUFFER * row_buffer, zval * fiel
 			for (j = 0, current_field = start_field; j < i; current_field++, j++) {
 				zval_ptr_dtor(current_field);
 			}
+			if (collect_statistics) {
+				MYSQLND_INC_CONN_STATISTIC_W_VALUE(stats, STAT_BYTES_RECEIVED_PURE_DATA_TEXT, pure_data_bytes);
+			}
 			DBG_RETURN(FAIL);
 		} else {
 			struct st_mysqlnd_perm_bind perm_bind =
 					mysqlnd_ps_fetch_functions[fields_metadata[i].type];
-			if (MYSQLND_G(collect_statistics)) {
+			if (collect_statistics) {
 				enum_mysqlnd_collected_stats statistic;
 				switch (fields_metadata[i].type) {
 					case MYSQL_TYPE_DECIMAL:	statistic = STAT_TEXT_TYPE_FETCHED_DECIMAL; break;
@@ -1708,7 +1713,8 @@ php_mysqlnd_rowp_read_text_protocol(MYSQLND_ROW_BUFFER * row_buffer, zval * fiel
 					case MYSQL_TYPE_GEOMETRY:	statistic = STAT_TEXT_TYPE_FETCHED_GEOMETRY; break;
 					default: statistic = STAT_TEXT_TYPE_FETCHED_OTHER; break;
 				}
-				MYSQLND_INC_CONN_STATISTIC_W_VALUE2(stats, statistic, 1, STAT_BYTES_RECEIVED_PURE_DATA_TEXT, len);
+				MYSQLND_INC_CONN_STATISTIC(stats, statistic);
+				pure_data_bytes += len;
 			}
 			if (fields_metadata[i].type == MYSQL_TYPE_BIT) {
 				/*
@@ -1779,6 +1785,10 @@ php_mysqlnd_rowp_read_text_protocol(MYSQLND_ROW_BUFFER * row_buffer, zval * fiel
 			}
 			p += len;
 		}
+	}
+
+	if (collect_statistics) {
+		MYSQLND_INC_CONN_STATISTIC_W_VALUE(stats, STAT_BYTES_RECEIVED_PURE_DATA_TEXT, pure_data_bytes);
 	}
 
 	DBG_RETURN(PASS);
