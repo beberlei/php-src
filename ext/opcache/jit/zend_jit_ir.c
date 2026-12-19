@@ -255,6 +255,8 @@ static size_t tsrm_tls_offset = -1;
 	_(hybrid_func_trace_counter,      IR_SKIP_PROLOGUE | IR_START_BR_TARGET) \
 	_(hybrid_ret_trace_counter,       IR_SKIP_PROLOGUE | IR_START_BR_TARGET) \
 	_(hybrid_loop_trace_counter,      IR_SKIP_PROLOGUE | IR_START_BR_TARGET) \
+	_(hybrid_eager_hot_counter,       IR_SKIP_PROLOGUE | IR_START_BR_TARGET) \
+	_(hybrid_eager_trace_counter,     IR_SKIP_PROLOGUE | IR_START_BR_TARGET) \
 	_(trace_halt,                     IR_SKIP_PROLOGUE) \
 	_(trace_escape,                   IR_SKIP_PROLOGUE) \
 	_(trace_exit,                     IR_SKIP_PROLOGUE) \
@@ -2388,6 +2390,16 @@ static int zend_jit_hybrid_loop_hot_counter_stub(zend_jit_ctx *jit)
 		((ZEND_JIT_COUNTER_INIT + JIT_G(hot_loop) - 1) / JIT_G(hot_loop)));
 }
 
+/* Function entry of an #[Opcache\Jit] function: hot on the first call */
+static int zend_jit_hybrid_eager_hot_counter_stub(zend_jit_ctx *jit)
+{
+	if (ZEND_VM_KIND != ZEND_VM_KIND_HYBRID) {
+		return 0;
+	}
+
+	return _zend_jit_hybrid_hot_counter_stub(jit, ZEND_JIT_COUNTER_INIT);
+}
+
 static ir_ref _zend_jit_orig_opline_handler(zend_jit_ctx *jit, ir_ref offset)
 {
 	ir_ref addr = ir_ADD_A(offset, jit_IP(jit));
@@ -2468,6 +2480,16 @@ static int zend_jit_hybrid_loop_trace_counter_stub(zend_jit_ctx *jit)
 
 	return _zend_jit_hybrid_trace_counter_stub(jit,
 		((ZEND_JIT_COUNTER_INIT + JIT_G(hot_loop) - 1) / JIT_G(hot_loop)));
+}
+
+/* Function entry or loop header of an #[Opcache\Jit] function: hot on the first hit */
+static int zend_jit_hybrid_eager_trace_counter_stub(zend_jit_ctx *jit)
+{
+	if (ZEND_VM_KIND != ZEND_VM_KIND_HYBRID) {
+		return 0;
+	}
+
+	return _zend_jit_hybrid_trace_counter_stub(jit, ZEND_JIT_COUNTER_INIT);
 }
 
 static int zend_jit_trace_halt_stub(zend_jit_ctx *jit)

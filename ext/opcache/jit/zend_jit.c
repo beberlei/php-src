@@ -26,6 +26,7 @@
 #include "Zend/zend_closures.h"
 #include "Zend/zend_ini.h"
 #include "Zend/zend_observer.h"
+#include "Zend/zend_attributes.h"
 #include "zend_smart_str.h"
 #include "jit/zend_jit.h"
 
@@ -96,6 +97,8 @@ static zend_vm_opcode_handler_t zend_jit_loop_hot_counter_handler = NULL;
 static zend_vm_opcode_handler_t zend_jit_func_trace_counter_handler = NULL;
 static zend_vm_opcode_handler_t zend_jit_ret_trace_counter_handler = NULL;
 static zend_vm_opcode_handler_t zend_jit_loop_trace_counter_handler = NULL;
+static zend_vm_opcode_handler_t zend_jit_eager_hot_counter_handler = NULL;
+static zend_vm_opcode_handler_t zend_jit_eager_trace_counter_handler = NULL;
 
 #if ZEND_VM_KIND == ZEND_VM_KIND_CALL || ZEND_VM_KIND == ZEND_VM_KIND_TAILCALL
 static ZEND_OPCODE_HANDLER_RET ZEND_OPCODE_HANDLER_CCONV zend_runtime_jit(ZEND_OPCODE_HANDLER_ARGS);
@@ -3331,18 +3334,32 @@ void ZEND_FASTCALL zend_jit_hot_func(zend_execute_data *execute_data, const zend
 	/* JIT-ed code is going to be called by VM */
 }
 
+/* Functions marked with #[Opcache\Jit] are hot on their first call or loop
+ * iteration, whatever opcache.jit_hot_func and opcache.jit_hot_loop say. */
+static bool zend_jit_is_eager(const zend_op_array *op_array)
+{
+	return op_array->attributes
+		&& zend_get_attribute_str(op_array->attributes, "opcache\\jit", sizeof("opcache\\jit")-1) != NULL;
+}
+
+static zend_op *zend_jit_hot_counter_entry(zend_op_array *op_array)
+{
+	zend_op *opline = op_array->opcodes;
+
+	if (!(op_array->fn_flags & ZEND_ACC_HAS_TYPE_HINTS)) {
+		while (opline->opcode == ZEND_RECV || opline->opcode == ZEND_RECV_INIT) {
+			opline++;
+		}
+	}
+	return opline;
+}
+
 static void zend_jit_setup_hot_counters_ex(zend_op_array *op_array, zend_cfg *cfg)
 {
-	if (JIT_G(hot_func)) {
-		zend_op *opline = op_array->opcodes;
+	bool eager = zend_jit_is_eager(op_array);
 
-		if (!(op_array->fn_flags & ZEND_ACC_HAS_TYPE_HINTS)) {
-			while (opline->opcode == ZEND_RECV || opline->opcode == ZEND_RECV_INIT) {
-				opline++;
-			}
-		}
-
-		opline->handler = zend_jit_func_hot_counter_handler;
+	if (JIT_G(hot_func) && !eager) {
+		zend_jit_hot_counter_entry(op_array)->handler = zend_jit_func_hot_counter_handler;
 	}
 
 	if (JIT_G(hot_loop)) {
@@ -3355,6 +3372,12 @@ static void zend_jit_setup_hot_counters_ex(zend_op_array *op_array, zend_cfg *cf
 					zend_jit_loop_hot_counter_handler;
 			}
 		}
+	}
+
+	/* The whole function is compiled on the first call. Installed last, so that
+	 * a loop header at the function entry does not take its place. */
+	if (eager) {
+		zend_jit_hot_counter_entry(op_array)->handler = zend_jit_eager_hot_counter_handler;
 	}
 }
 
@@ -3700,6 +3723,8 @@ static void zend_jit_init_handlers(void)
 		zend_jit_func_trace_counter_handler = (zend_vm_opcode_handler_t)zend_jit_stub_handlers[jit_stub_hybrid_func_trace_counter];
 		zend_jit_ret_trace_counter_handler = (zend_vm_opcode_handler_t)zend_jit_stub_handlers[jit_stub_hybrid_ret_trace_counter];
 		zend_jit_loop_trace_counter_handler = (zend_vm_opcode_handler_t)zend_jit_stub_handlers[jit_stub_hybrid_loop_trace_counter];
+		zend_jit_eager_hot_counter_handler = (zend_vm_opcode_handler_t)zend_jit_stub_handlers[jit_stub_hybrid_eager_hot_counter];
+		zend_jit_eager_trace_counter_handler = (zend_vm_opcode_handler_t)zend_jit_stub_handlers[jit_stub_hybrid_eager_trace_counter];
 #else
 		zend_jit_runtime_jit_handler = zend_runtime_jit;
 		zend_jit_profile_jit_handler = zend_jit_profile_helper;
@@ -3708,6 +3733,8 @@ static void zend_jit_init_handlers(void)
 		zend_jit_func_trace_counter_handler = zend_jit_func_trace_helper;
 		zend_jit_ret_trace_counter_handler = zend_jit_ret_trace_helper;
 		zend_jit_loop_trace_counter_handler = zend_jit_loop_trace_helper;
+		zend_jit_eager_hot_counter_handler = zend_jit_eager_counter_helper;
+		zend_jit_eager_trace_counter_handler = zend_jit_eager_trace_helper;
 #endif
 }
 
