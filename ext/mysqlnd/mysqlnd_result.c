@@ -975,6 +975,20 @@ MYSQLND_METHOD(mysqlnd_res, fetch_into)(MYSQLND_RES * result, const unsigned int
 	}
 
 	const MYSQLND_RES_METADATA * const meta = result->meta;
+	if ((flags & (MYSQLND_FETCH_NUM|MYSQLND_FETCH_ASSOC)) == MYSQLND_FETCH_NUM) {
+		/* The packed array takes over the references held by row_data. */
+		const unsigned int field_count = meta->field_count;
+		array_init_size(return_value, field_count);
+		HashTable *row_ht = Z_ARRVAL_P(return_value);
+		zend_hash_real_init_packed(row_ht);
+		ZEND_HASH_FILL_PACKED(row_ht) {
+			for (unsigned i = 0; i < field_count; i++) {
+				ZEND_HASH_FILL_ADD(&row_data[i]);
+			}
+		} ZEND_HASH_FILL_END();
+		DBG_VOID_RETURN;
+	}
+
 	unsigned int array_size = meta->field_count;
 	if ((flags & (MYSQLND_FETCH_NUM|MYSQLND_FETCH_ASSOC)) == (MYSQLND_FETCH_NUM|MYSQLND_FETCH_ASSOC)) {
 		array_size *= 2;
